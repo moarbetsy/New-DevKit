@@ -1,53 +1,108 @@
-# devkit
+# DevKit
 
-One tool to bootstrap machines and govern repos, with a plan/apply core.
+**One tool to bootstrap machines and govern repos.** Plan-first, apply when you’re ready.
 
-This is a **v0 scaffold**:
-- The CLI and plan engine exist
-- Modules exist (machine, rules, repo-doctor, governance templates)
-- Templates are **embedded** in the binary
-- Actions are safe by default: plan-first, conservative writes, minimal assumptions
+DevKit helps you:
 
-## Build
+- **Bootstrap** a new machine (Cursor defaults, global rules, optional toolchain installs)
+- **Govern** repos with templates (e.g. governance-lite: justfile, .gitignore, README)
+- **Doctor** repos: inspect and fix drift (idempotent)
+- **Rules**: build `rules-src` → generated rules (`.mdc`) and sync global + project rules
+- **Toolchain**: install packages via platform package managers (winget, etc.) behind an explicit opt-in
 
-```bash
-go build ./cmd/devkit
-```
+Everything is **plan by default**; changes only happen when you pass `--apply` (and, for toolchain installs, when `DEVKIT_ALLOW_INSTALL=1` is set).
+
+---
+
+## Requirements
+
+- **Go 1.22+** (to build from source)
+- **Windows**: PowerShell for install script; winget for toolchain (when used)
+- **macOS/Linux**: Bash for install script
+
+---
 
 ## Install
 
-### macOS/Linux
+### From source
+
+```bash
+git clone https://github.com/moarbetsy/New-DevKit.git
+cd New-DevKit
+go build -o devkit ./cmd/devkit
+# Or: go install ./cmd/devkit
+```
+
+### Scripts (recommended)
+
+**macOS / Linux**
+
 ```bash
 ./scripts/install.sh
 ```
 
-### Windows (PowerShell)
+**Windows (PowerShell)**
+
 ```powershell
-./scripts/install.ps1
+.\scripts\install.ps1
 ```
 
-## Rollback
+---
+
+## Quick start
 
 ```bash
-# show what would be rolled back
- devkit rollback --plan
+devkit version
 
-# actually rollback last apply
- devkit rollback --apply
+# See what would change (no writes)
+devkit doctor --plan --repo=.
+devkit bootstrap --plan
+
+# Apply changes
+devkit doctor --apply --repo=.
+devkit bootstrap --apply
 ```
 
+---
 
-## Toolchain installers (gated)
+## Commands
 
-`devkit` can install toolchain packages via your platform package manager, but **only** when explicitly allowed.
+| Command | Description |
+|--------|-------------|
+| `bootstrap` | New machine: Cursor settings, global rules; plan-first |
+| `setup` | Idempotent machine setup (bring to desired state) |
+| `doctor` | Inspect repo, fix drift (plan / apply) |
+| `scan` | Report-only repo scan (no writes) |
+| `verify` | Run repo contract checks (CI-style) |
+| `rules build` | Build `rules-src` → generated rules (`.mdc`) |
+| `rules sync` | Sync global + project rules |
+| `new <template> <dir>` | Create a new repo from a template |
+| `apply <template>` | Apply a template to an existing repo |
+| `rollback` | Roll back last apply (plan / apply) |
+| `runs` | List apply runs; `runs show --run=<id>` for details |
+| `toolchain` | Install toolchains (gated; see below) |
+| `update` | Self-update (placeholder) |
+| `version` | Print version and runtime info |
 
-- Plan is default
-- Apply requires `DEVKIT_ALLOW_INSTALL=1`
-- Plan tries to detect already-installed packages and will skip them when possible
+### Safety flags
 
-### Config
+- **`--plan`** — Show what would change (default for mutating commands)
+- **`--apply`** — Actually perform changes
+- **`--rollback`** — Revert last apply where supported
+- **`--scope=`** — `machine` \| `repo` \| `rules` \| `governance`
+- **`--profile=`** — `workstation` \| `team` \| `ci` (default: workstation)
+- **`--json`** — Emit JSON logs (for CI)
 
-Prefer `.devkit/toolchain.json`:
+---
+
+## Toolchain (gated installs)
+
+DevKit can install toolchain packages (e.g. Git, Go) via your platform package manager, **only when explicitly allowed**.
+
+- **Plan** is default; **apply** requires `DEVKIT_ALLOW_INSTALL=1`.
+- Plan skips packages that are already installed when possible.
+
+### Config: `.devkit/toolchain.json`
 
 ```json
 {
@@ -59,18 +114,9 @@ Prefer `.devkit/toolchain.json`:
 }
 ```
 
-Mode:
-- `ensure` (default): install if missing; if a version is specified and differs, attempt to move to that version; otherwise skip
-- `latest`: install if missing; otherwise upgrade to latest available
-
-Winget options:
-- `uninstall_previous`: when upgrading, ask winget to remove the previous version when supported
-- `scope`: `user` or `machine`
-- `source`: optional winget source name
-
-Profiles:
-- `workstation`: versions optional
-- `team` / `ci`: versions **required**
+- **Mode**: `ensure` (default) — install if missing, respect version; `latest` — install or upgrade to latest.
+- **Winget options**: `uninstall_previous`, `scope` (`user` \| `machine`), `source`.
+- **Profiles**: `workstation` (versions optional), `team` / `ci` (versions required).
 
 ### Commands
 
@@ -79,16 +125,56 @@ devkit toolchain install --plan --repo=.
 DEVKIT_ALLOW_INSTALL=1 devkit toolchain install --apply --repo=.
 ```
 
-## Run (examples)
+---
+
+## Templates
+
+Templates are **embedded** in the binary. Use them to create or update repos.
+
+| Template | Description |
+|----------|-------------|
+| `governance-lite` | Minimal governance: justfile, .gitignore, README |
+
+**Create a new repo from a template**
 
 ```bash
-devkit version
+devkit new governance-lite ./myrepo --apply
+```
 
-# Machine (safe defaults; does NOT install toolchains yet)
-devkit bootstrap --plan
-devkit bootstrap --apply
+**Apply a template to an existing repo**
 
-# Repo
+```bash
+devkit apply governance-lite --repo=. --apply
+```
+
+---
+
+## Environment
+
+| Variable | Purpose |
+|----------|---------|
+| `DEVKIT_ALLOW_INSTALL` | Set to `1` to allow toolchain installs on `--apply` |
+| `DEVKIT_CURSOR_SETTINGS` | Override Cursor `settings.json` path |
+| `DEVKIT_TEMPLATES` | Override template root (for developing templates) |
+
+---
+
+## Rollback
+
+```bash
+# Show what would be rolled back
+devkit rollback --plan
+
+# Perform rollback of last apply
+devkit rollback --apply
+```
+
+---
+
+## Example workflow
+
+```bash
+# Repo health
 devkit doctor --plan --repo=.
 devkit doctor --apply --repo=.
 
@@ -96,24 +182,34 @@ devkit doctor --apply --repo=.
 devkit rules build --apply --repo=.
 devkit rules sync --apply --repo=.
 
-# Templates
+# New repo from template
 devkit new governance-lite ./myrepo --apply
 devkit apply governance-lite --repo=. --apply
+
+# Inspect apply history
+devkit runs --limit=10
+devkit runs show --run=<id>
 ```
 
-## Environment overrides
+---
 
-- `DEVKIT_CURSOR_SETTINGS` — override Cursor `settings.json` path
-- `DEVKIT_TEMPLATES` — override template root dir (useful for developing templates)
+## Limitations (v0)
 
-## Known limitations (v0)
+- Rollback is wired but the action registry is not fully implemented; rollback may be limited.
+- Machine module is conservative: Cursor settings merge + global rules; toolchain installers are behind `DEVKIT_ALLOW_INSTALL`.
+- Windows toolchain: winget supported; other providers (uv, bun, etc.) may be added later.
 
-- `--rollback` is wired but the action registry is not implemented yet (so rollback is not functional in this scaffold).
-- Machine module is conservative: it only merges Cursor settings and creates global rules dir; toolchain installers are stubbed for later.
+---
 
-## Roadmap (short)
+## Roadmap
 
-- Real rollback registry (action constructor registry per domain)
-- Better governance apply (merge policies per file, patch strategies)
-- Windows toolchain install module (winget + uv + bun + git) behind explicit `--scope=machine --apply`
-- MCP server module (optional)
+- Full rollback registry (action constructor registry per domain)
+- Richer governance apply (merge policies per file, patch strategies)
+- Windows toolchain: winget + uv + bun + Git behind `--scope=machine --apply`
+- Optional MCP server module
+
+---
+
+## License
+
+See [LICENSE](LICENSE).
