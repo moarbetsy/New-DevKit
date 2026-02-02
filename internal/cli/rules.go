@@ -48,6 +48,12 @@ What:
 			log.Error("plan", err.Error())
 			return 1
 		}
+		// annotate invocation for rollback UX
+		if plan.Meta == nil {
+			plan.Meta = map[string]string{}
+		}
+		plan.Meta["invocation"] = "rules"
+
 		printPlanSummary(log, plan)
 		if f.Apply {
 			if err := engine.ApplyPlan(plan); err != nil {

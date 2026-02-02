@@ -106,9 +106,9 @@ func defaultCursorSettingsPatch(profile string) map[string]any {
 	// Keep this conservative; don't fight user prefs.
 	// These are intentionally mild "quality of life" defaults.
 	return map[string]any{
-		"editor.formatOnSave": true,
+		"editor.formatOnSave":          true,
 		"files.trimTrailingWhitespace": true,
-		"files.insertFinalNewline": true,
+		"files.insertFinalNewline":     true,
 		"editor.codeActionsOnSave": map[string]any{
 			"source.organizeImports": true,
 		},

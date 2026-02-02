@@ -93,7 +93,8 @@ func PlanBuild(in Input) (core.Plan, error) {
 
 // PlanSync syncs global (~/.cursor/rules) and project (.cursor/rules).
 // v0 policy: copy project rules into global under a namespaced folder:
-//   ~/.cursor/rules/_devkit/<repo-name>/<rule>.mdc
+//
+//	~/.cursor/rules/_devkit/<repo-name>/<rule>.mdc
 func PlanSync(in Input) (core.Plan, error) {
 	if err := core.ValidProfile(in.Profile); err != nil {
 		return core.Plan{}, err

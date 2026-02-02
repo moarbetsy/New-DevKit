@@ -38,6 +38,12 @@ func cmdNew(args []string) int {
 		log.Error("plan", err.Error())
 		return 1
 	}
+	// annotate invocation for rollback UX
+	if plan.Meta == nil {
+		plan.Meta = map[string]string{}
+	}
+	plan.Meta["invocation"] = "templates"
+
 	printPlanSummary(log, plan)
 
 	if f.Apply {

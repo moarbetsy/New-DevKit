@@ -26,6 +26,59 @@ go build ./cmd/devkit
 ./scripts/install.ps1
 ```
 
+## Rollback
+
+```bash
+# show what would be rolled back
+ devkit rollback --plan
+
+# actually rollback last apply
+ devkit rollback --apply
+```
+
+
+## Toolchain installers (gated)
+
+`devkit` can install toolchain packages via your platform package manager, but **only** when explicitly allowed.
+
+- Plan is default
+- Apply requires `DEVKIT_ALLOW_INSTALL=1`
+- Plan tries to detect already-installed packages and will skip them when possible
+
+### Config
+
+Prefer `.devkit/toolchain.json`:
+
+```json
+{
+  "provider": "winget",
+  "packages": [
+    { "id": "Git.Git" },
+    { "id": "GoLang.Go", "version": "1.22.6" }
+  ]
+}
+```
+
+Mode:
+- `ensure` (default): install if missing; if a version is specified and differs, attempt to move to that version; otherwise skip
+- `latest`: install if missing; otherwise upgrade to latest available
+
+Winget options:
+- `uninstall_previous`: when upgrading, ask winget to remove the previous version when supported
+- `scope`: `user` or `machine`
+- `source`: optional winget source name
+
+Profiles:
+- `workstation`: versions optional
+- `team` / `ci`: versions **required**
+
+### Commands
+
+```bash
+devkit toolchain install --plan --repo=.
+DEVKIT_ALLOW_INSTALL=1 devkit toolchain install --apply --repo=.
+```
+
 ## Run (examples)
 
 ```bash

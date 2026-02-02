@@ -1,14 +1,19 @@
-# Binary
+# Binaries
 devkit
 devkit.exe
 
-# Go
+# Go build artifacts
+*.test
+*.out
 /vendor/
 
-# IDE / OS
-.idea/
+# IDE
 .vscode/
-*.swp
-*.swo
+.idea/
+
+# OS noise
 .DS_Store
 Thumbs.db
+
+# DevKit runtime state (local)
+.devkit/

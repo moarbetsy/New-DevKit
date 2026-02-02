@@ -17,14 +17,17 @@ type State struct {
 }
 
 type ApplyRecord struct {
-	ID        string            `json:"id"`
-	Domain    string            `json:"domain"`
-	Timestamp string            `json:"timestamp"`
-	Actions   []ActionRecord    `json:"actions"`
-	Meta      map[string]string `json:"meta,omitempty"`
+	ID         string            `json:"id"`
+	Domain     string            `json:"domain"`
+	Timestamp  string            `json:"timestamp"`
+	Invocation string            `json:"invocation,omitempty"` // e.g. "doctor --apply --repo=."
+	Repo       string            `json:"repo,omitempty"`       // absolute repo path (if applicable)
+	Actions    []ActionRecord    `json:"actions"`
+	Meta       map[string]string `json:"meta,omitempty"`
 }
 
 type ActionRecord struct {
+	Domain     string            `json:"domain"`
 	ActionID   string            `json:"action_id"`
 	Kind       string            `json:"kind"`
 	Target     string            `json:"target"`

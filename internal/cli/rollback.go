@@ -4,91 +4,85 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/moarbetsy/devkit/internal/core"
 )
 
 func cmdRollback(args []string) int {
-	fs := flagSetRollback()
+	fs := flag.NewFlagSet("rollback", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+
+	runID := fs.String("run", "", "run id to rollback (default: latest match)")
+	domain := fs.String("domain", "", "domain to filter (machine|repo|rules|governance)")
+	repo := fs.String("repo", "", "repo path to filter (must match stored absolute path)")
+	apply := fs.Bool("apply", false, "perform rollback (default is plan)")
+	jsonMode := fs.Bool("json", false, "emit JSON logs")
+
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	apply := rollbackFlags.Apply
-	runID := rollbackFlags.RunID
-	repoDir := rollbackFlags.RepoDir
-	jsonLog := rollbackFlags.JSON
 
-	log := core.NewLogger(jsonLog)
+	log := core.NewLogger(*jsonMode)
 
 	st, err := core.LoadState()
 	if err != nil {
 		log.Error("state", err.Error())
 		return 1
 	}
+	engine := core.NewEngine(log, st)
 
-	if len(st.Applies) == 0 {
-		log.Info("rollback", "No apply records found; nothing to roll back.")
-		return 0
-	}
-
-	// Resolve which run to roll back
-	var target *core.ApplyRecord
-	if runID != "" {
-		for i := range st.Applies {
-			if st.Applies[i].ID == runID {
-				target = &st.Applies[i]
-				break
-			}
-		}
-		if target == nil {
-			log.Error("rollback", fmt.Sprintf("Run %q not found.", runID))
+	absRepo := *repo
+	if absRepo != "" {
+		absRepo, err = filepath.Abs(absRepo)
+		if err != nil {
+			log.Error("repo", err.Error())
 			return 1
 		}
-	} else {
-		// Last run (most recent)
-		target = &st.Applies[len(st.Applies)-1]
 	}
 
-	// Plan mode: show what would be rolled back
-	log.Info("rollback.plan", fmt.Sprintf("Run %s (%s) at %s — %d action(s)",
-		target.ID, target.Domain, target.Timestamp, len(target.Actions)))
-	for i := len(target.Actions) - 1; i >= 0; i-- {
-		a := target.Actions[i]
-		log.Info("rollback.action", fmt.Sprintf("%s %s", a.Kind, a.Target))
+	q := core.RollbackQuery{
+		RunID:  *runID,
+		Domain: *domain,
+		Repo:   absRepo,
+		Latest: *runID == "",
+	}
+	rec, idx, err := engine.FindApply(q)
+	if err != nil {
+		log.Error("rollback.find", err.Error())
+		return 1
 	}
 
-	if !apply {
-		fmt.Fprintln(os.Stdout, "\n(no changes applied; run with --apply to perform rollback)")
+	log.Info("rollback.plan", fmt.Sprintf("would rollback run %s (%s) %s", rec.ID, rec.Domain, rec.Invocation))
+	for i := len(rec.Actions) - 1; i >= 0; i-- {
+		a := rec.Actions[i]
+		if a.BackupPath != "" {
+			log.Info("rollback.action", fmt.Sprintf("restore %s <- %s", a.Target, a.BackupPath))
+		} else if a.BeforeHash == "" {
+			log.Info("rollback.action", fmt.Sprintf("remove %s (was created)", a.Target))
+		} else {
+			log.Info("rollback.action", fmt.Sprintf("skip %s (no backup)", a.Target))
+		}
+	}
+
+	if !*apply {
+		fmt.Fprintln(os.Stdout, "\n(no rollback applied; run with --apply to execute)")
 		return 0
 	}
 
-	engine := core.NewEngine(log, st)
-	if err := engine.RollbackRun(target.ID); err != nil {
-		log.Error("rollback", err.Error())
+	if err := engine.RollbackApply(rec); err != nil {
+		log.Error("rollback.apply", err.Error())
+		return 1
+	}
+	if err := engine.PruneApply(idx); err != nil {
+		log.Error("rollback.prune", err.Error())
 		return 1
 	}
 	if err := core.SaveState(st); err != nil {
 		log.Error("state", err.Error())
 		return 1
 	}
-	log.Info("done", "Rollback complete")
-	_ = repoDir
+
+	log.Info("rollback.done", "Rollback complete")
 	return 0
-}
-
-var rollbackFlags struct {
-	Apply   bool
-	RunID   string
-	RepoDir string
-	JSON    bool
-}
-
-func flagSetRollback() *flag.FlagSet {
-	fs := flag.NewFlagSet("rollback", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	fs.BoolVar(&rollbackFlags.Apply, "apply", false, "perform rollback")
-	fs.StringVar(&rollbackFlags.RunID, "run", "", "run ID to roll back (default: last run)")
-	fs.StringVar(&rollbackFlags.RepoDir, "repo", ".", "repository directory (default .)")
-	fs.BoolVar(&rollbackFlags.JSON, "json", false, "emit JSON logs")
-	return fs
 }

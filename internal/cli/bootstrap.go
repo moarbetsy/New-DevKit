@@ -34,6 +34,12 @@ func cmdBootstrap(args []string) int {
 		return 1
 	}
 
+	// annotate invocation for rollback UX
+	if plan.Meta == nil {
+		plan.Meta = map[string]string{}
+	}
+	plan.Meta["invocation"] = "bootstrap"
+
 	printPlanSummary(log, plan)
 
 	if f.Rollback {

@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"os"
 )
 
 type Engine struct {
@@ -15,41 +16,44 @@ func NewEngine(log *Logger, st *State) *Engine {
 }
 
 type Plan struct {
-	Domain string
+	Domain  string
 	Actions []Action
-	Meta map[string]string
+	Meta    map[string]string
 }
 
 type Action interface {
-	// ID should be stable-ish for rollback mapping.
 	ID() string
 	Kind() string
 	Target() string
-
-	// Describe is human-readable for plan output.
 	Describe() string
-
-	// Check returns whether this action is needed.
 	Check() (bool, string, error)
-
-	// Apply applies the action and returns a rollback record.
 	Apply() (ActionRecord, error)
-
-	// Rollback reverts the change, if possible.
-	Rollback(rec ActionRecord) error
+	Rollback(rec ActionRecord) error // kept for future richer rollback
 }
 
 func (e *Engine) ApplyPlan(plan Plan) error {
 	if plan.Domain == "" {
 		return errors.New("plan domain required")
 	}
+
 	applyID := NewApplyID(plan.Domain)
 	rec := ApplyRecord{
-		ID:        applyID,
-		Domain:    plan.Domain,
-		Timestamp: NowUTC(),
-		Actions:   []ActionRecord{},
-		Meta:      plan.Meta,
+		ID:         applyID,
+		Domain:     plan.Domain,
+		Timestamp:  NowUTC(),
+		Invocation: "",
+		Repo:       "",
+		Actions:    []ActionRecord{},
+		Meta:       plan.Meta,
+	}
+
+	if plan.Meta != nil {
+		if v, ok := plan.Meta["invocation"]; ok {
+			rec.Invocation = v
+		}
+		if v, ok := plan.Meta["repo"]; ok {
+			rec.Repo = v
+		}
 	}
 
 	e.log.Info("apply.id", fmt.Sprintf("%s (%s)", applyID, plan.Domain))
@@ -68,6 +72,9 @@ func (e *Engine) ApplyPlan(plan Plan) error {
 		if err != nil {
 			return fmt.Errorf("apply %s: %w", a.ID(), err)
 		}
+		if ar.Domain == "" {
+			ar.Domain = plan.Domain
+		}
 		rec.Actions = append(rec.Actions, ar)
 	}
 
@@ -75,59 +82,71 @@ func (e *Engine) ApplyPlan(plan Plan) error {
 	return nil
 }
 
-func (e *Engine) RollbackLast(domain string) error {
-	last := -1
+type RollbackQuery struct {
+	RunID  string
+	Domain string
+	Repo   string
+	Latest bool
+}
+
+func (e *Engine) FindApply(q RollbackQuery) (*ApplyRecord, int, error) {
+	if q.RunID == "" && !q.Latest {
+		q.Latest = true
+	}
 	for i := len(e.state.Applies) - 1; i >= 0; i-- {
-		if e.state.Applies[i].Domain == domain {
-			last = i
-			break
+		r := e.state.Applies[i]
+		if q.RunID != "" && r.ID != q.RunID {
+			continue
+		}
+		if q.Domain != "" && r.Domain != q.Domain {
+			continue
+		}
+		if q.Repo != "" && r.Repo != q.Repo {
+			continue
+		}
+		return &e.state.Applies[i], i, nil
+	}
+	return nil, -1, fmt.Errorf("no apply run matches query (run=%q domain=%q repo=%q)", q.RunID, q.Domain, q.Repo)
+}
+
+func (e *Engine) RollbackApply(rec *ApplyRecord) error {
+	e.log.Warn("rollback.id", fmt.Sprintf("%s (%s) %s", rec.ID, rec.Domain, rec.Invocation))
+	for i := len(rec.Actions) - 1; i >= 0; i-- {
+		a := rec.Actions[i]
+		switch {
+		case a.BackupPath != "":
+			e.log.Info("rollback.restore", fmt.Sprintf("%s <- %s", a.Target, a.BackupPath))
+			if err := CopyFile(a.BackupPath, a.Target, 0o644); err != nil {
+				return fmt.Errorf("restore %s: %w", a.Target, err)
+			}
+		case a.BeforeHash == "":
+			e.log.Info("rollback.remove", a.Target)
+			_ = os.Remove(a.Target)
+		default:
+			e.log.Warn("rollback.skip", fmt.Sprintf("%s (no backup; before_hash=%s)", a.Target, a.BeforeHash))
 		}
 	}
-	if last == -1 {
-		return fmt.Errorf("no apply record found for domain %q", domain)
-	}
-
-	ar := e.state.Applies[last]
-	e.log.Warn("rollback.id", fmt.Sprintf("%s (%s)", ar.ID, ar.Domain))
-
-	// rollback in reverse order using registered handlers
-	for i := len(ar.Actions) - 1; i >= 0; i-- {
-		ra := ar.Actions[i]
-		if err := RunRollback(ra); err != nil {
-			return fmt.Errorf("rollback %s: %w", ra.ActionID, err)
-		}
-		e.log.Info("rollback.done", fmt.Sprintf("%s %s", ra.Kind, ra.Target))
-	}
-
-	// Remove record
-	e.state.Applies = append(e.state.Applies[:last], e.state.Applies[last+1:]...)
 	return nil
 }
 
-// RollbackRun finds the apply record by ID and rolls it back in reverse order, then removes it from state.
-func (e *Engine) RollbackRun(runID string) error {
-	idx := -1
-	for i, r := range e.state.Applies {
-		if r.ID == runID {
-			idx = i
-			break
-		}
+func (e *Engine) PruneApply(index int) error {
+	if index < 0 || index >= len(e.state.Applies) {
+		return fmt.Errorf("invalid apply index: %d", index)
 	}
-	if idx == -1 {
-		return fmt.Errorf("no apply record found for run %q", runID)
-	}
-
-	ar := e.state.Applies[idx]
-	e.log.Warn("rollback.id", fmt.Sprintf("%s (%s)", ar.ID, ar.Domain))
-
-	for i := len(ar.Actions) - 1; i >= 0; i-- {
-		ra := ar.Actions[i]
-		if err := RunRollback(ra); err != nil {
-			return fmt.Errorf("rollback %s: %w", ra.ActionID, err)
-		}
-		e.log.Info("rollback.done", fmt.Sprintf("%s %s", ra.Kind, ra.Target))
-	}
-
-	e.state.Applies = append(e.state.Applies[:idx], e.state.Applies[idx+1:]...)
+	e.state.Applies = append(e.state.Applies[:index], e.state.Applies[index+1:]...)
 	return nil
+}
+
+// RollbackLast rolls back the latest apply record matching a domain.
+// This is used by legacy --rollback flags on some commands.
+func (e *Engine) RollbackLast(domain string) error {
+	q := RollbackQuery{Domain: domain, Latest: true}
+	rec, idx, err := e.FindApply(q)
+	if err != nil {
+		return err
+	}
+	if err := e.RollbackApply(rec); err != nil {
+		return err
+	}
+	return e.PruneApply(idx)
 }

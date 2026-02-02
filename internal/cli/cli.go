@@ -18,8 +18,6 @@ func Run(args []string) int {
 		return cmdSetup(args[1:])
 	case "doctor":
 		return cmdDoctor(args[1:])
-	case "machine":
-		return cmdMachine(args[1:])
 	case "scan":
 		return cmdScan(args[1:])
 	case "verify":
@@ -30,10 +28,14 @@ func Run(args []string) int {
 		return cmdNew(args[1:])
 	case "apply":
 		return cmdApply(args[1:])
-	case "rollback":
-		return cmdRollback(args[1:])
 	case "update":
 		return cmdUpdate(args[1:])
+	case "rollback":
+		return cmdRollback(args[1:])
+	case "runs":
+		return cmdRuns(args[1:])
+	case "toolchain":
+		return cmdToolchain(args[1:])
 	case "version":
 		fmt.Println(VersionString())
 		return 0
@@ -51,6 +53,9 @@ Usage:
   devkit <command> [options]
 
 Core commands:
+  toolchain         Install toolchains safely (gated)
+  rollback          Roll back a previous apply run (plan-first)
+  runs              List apply runs (and show details)
   bootstrap         Brand-new machine: install prerequisites + Cursor defaults
   setup             Bring machine to desired state (idempotent)
   doctor            Inspect repo + fix drift (idempotent)
@@ -59,11 +64,9 @@ Core commands:
 
   rules build       rules-src -> generated rules (*.mdc)
   rules sync        Sync global + project rules
-  machine install   Install packages from .devkit/toolchain.json (team|ci)
 
   new <template> <dir>     Create new repo from a template
   apply <template>         Apply a template to an existing repo safely
-  rollback [--run=id] [--apply]   Revert last apply (or specific run)
 
   update            Self-update placeholder (wire later)
   version           Print version
@@ -79,6 +82,12 @@ Global safety flags (for commands that change things):
 Examples:
   devkit doctor --plan
   devkit doctor --apply
+  devkit toolchain install --plan
+  DEVKIT_ALLOW_INSTALL=1 devkit toolchain install --apply
+  devkit rollback --plan
+  devkit rollback --apply
+  devkit runs --limit=10
+  devkit runs show --run=<id>
   devkit rules build --apply
   devkit rules sync --apply
   devkit new governance-lite my-new-repo

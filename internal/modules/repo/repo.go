@@ -1,11 +1,9 @@
 package repo
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/moarbetsy/devkit/internal/core"
@@ -71,9 +69,18 @@ trim_trailing_whitespace = false
 		ActionID: "repo.merge.devkit_manifest",
 		Path:     manifestPath,
 		PatchBytes: []byte(`{
-  "version": "0.1",
+  "version": "0.2",
   "rules": { "sourceDir": "rules-src", "outputDir": ".cursor/rules" },
-  "governance": { "template": "governance-lite" }
+  "governance": {
+    "template": "governance-lite",
+    "mergePolicies": {
+      "*.json": "json-merge",
+      "*.yml": "yaml-merge",
+      "*.yaml": "yaml-merge",
+      "README.md": "append-block",
+      "default": "write-if-missing"
+    }
+  }
 }`),
 		Perm:   0o644,
 		Domain: "repo",
@@ -135,101 +142,14 @@ func Verify(in Input) (bool, string, error) {
 		return false, fmt.Sprintf("missing: %s", strings.Join(missing, ", ")), nil
 	}
 
-	// One formatter per extension: check editor settings
-	formatterViolations := verifyOneFormatterPerExtension(repoDir)
-	if len(formatterViolations) > 0 {
-		return false, fmt.Sprintf("formatter: %s", strings.Join(formatterViolations, "; ")), nil
+	// Avoid config drift: ensure Cursor and VS Code don't fight over formatters.
+	okFmt, reportFmt, err := checkFormatterConflicts(repoDir)
+	if err != nil {
+		return false, "", err
+	}
+	if !okFmt {
+		return false, reportFmt, nil
 	}
 
 	return true, "ok", nil
-}
-
-// verifyOneFormatterPerExtension checks repo .vscode/settings.json (and Cursor user settings if present)
-// and reports violations: per-language keys like "[go]" must have at most one editor.defaultFormatter (string).
-var langKeyRe = regexp.MustCompile(`^\[.+\]$`)
-
-func verifyOneFormatterPerExtension(repoDir string) []string {
-	var violations []string
-
-	paths := []string{
-		filepath.Join(repoDir, ".vscode", "settings.json"),
-	}
-	if p := cursorSettingsPath(); p != "" {
-		paths = append(paths, p)
-	}
-
-	for _, p := range paths {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			continue
-		}
-		var m map[string]any
-		if err := json.Unmarshal(b, &m); err != nil {
-			continue
-		}
-		for k, v := range m {
-			if !langKeyRe.MatchString(k) {
-				continue
-			}
-			obj, ok := v.(map[string]any)
-			if !ok {
-				continue
-			}
-			df := obj["editor.defaultFormatter"]
-			if df == nil {
-				continue
-			}
-			switch t := df.(type) {
-			case string:
-				if t == "" {
-					violations = append(violations, k+" has empty defaultFormatter")
-				}
-			case []any:
-				if len(t) > 1 {
-					violations = append(violations, k+" has multiple formatters")
-				}
-			default:
-				violations = append(violations, k+" defaultFormatter is not a single string")
-			}
-		}
-		// Top-level editor.defaultFormatter: must be single string if present
-		if ed, ok := m["editor.defaultFormatter"]; ok {
-			switch t := ed.(type) {
-			case string:
-				// ok
-			case []any:
-				if len(t) > 1 {
-					violations = append(violations, "editor.defaultFormatter has multiple formatters")
-				}
-			default:
-				violations = append(violations, "editor.defaultFormatter is not a single string")
-			}
-		}
-	}
-	return violations
-}
-
-func cursorSettingsPath() string {
-	home, err := core.HomeDir()
-	if err != nil {
-		return ""
-	}
-	if os.Getenv("DEVKIT_CURSOR_SETTINGS") != "" {
-		return os.Getenv("DEVKIT_CURSOR_SETTINGS")
-	}
-	switch core.DetectPlatform().OS {
-	case "windows":
-		appdata := os.Getenv("APPDATA")
-		if appdata != "" {
-			return filepath.Join(appdata, "Cursor", "User", "settings.json")
-		}
-		return filepath.Join(home, "AppData", "Roaming", "Cursor", "User", "settings.json")
-	case "darwin":
-		return filepath.Join(home, "Library", "Application Support", "Cursor", "User", "settings.json")
-	default:
-		return filepath.Join(home, ".config", "Cursor", "User", "settings.json")
-	}
 }

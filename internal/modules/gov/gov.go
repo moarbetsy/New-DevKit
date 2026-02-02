@@ -1,6 +1,8 @@
 package gov
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -59,6 +61,8 @@ func PlanApplyTemplate(in Input) (core.Plan, error) {
 	return planApply(in.Template, fsys, base, repoDir, false)
 }
 
+type policyMap map[string]string
+
 func planApply(templateName string, fsys fs.FS, base string, repoDir string, isNew bool) (core.Plan, error) {
 	plan := core.Plan{
 		Domain:  "governance",
@@ -77,7 +81,9 @@ func planApply(templateName string, fsys fs.FS, base string, repoDir string, isN
 		})
 	}
 
-	// Walk the template FS under base and propose safe writes.
+	overrides := loadMergePolicies(repoDir)
+
+	// Walk the template FS under base and propose safe writes/merges.
 	rootDir, err := fs.Stat(fsys, base)
 	if err != nil {
 		return core.Plan{}, fmt.Errorf("template %q not found (base=%s): %w", templateName, base, err)
@@ -103,8 +109,41 @@ func planApply(templateName string, fsys fs.FS, base string, repoDir string, isN
 		if err != nil {
 			return err
 		}
-		action := governanceAction("gov.copy."+sanitizeID(rel), dst, b, rel)
-		plan.Actions = append(plan.Actions, action)
+
+		pol := policyFor(rel, overrides)
+
+		actionID := "gov.apply." + sanitizeID(rel)
+		switch pol {
+		case "json-merge":
+			plan.Actions = append(plan.Actions, actions.MergeJSONFileAction{
+				ActionID:   actionID,
+				Path:       dst,
+				PatchBytes: b,
+				Perm:       0o644,
+				Domain:     "governance",
+			})
+		case "yaml-merge":
+			plan.Actions = append(plan.Actions, actions.MergeYAMLFileAction{
+				ActionID:   actionID,
+				Path:       dst,
+				PatchBytes: b,
+				Perm:       0o644,
+				Domain:     "governance",
+			})
+		case "append-block":
+			plan.Actions = append(plan.Actions, actions.AppendBlockAction{
+				ActionID:    actionID,
+				Path:        dst,
+				BlockName:   blockName(templateName, rel),
+				BlockBytes:  b,
+				MarkerStyle: markerStyleFor(dst),
+				Perm:        0o644,
+				Domain:      "governance",
+			})
+		default:
+			plan.Actions = append(plan.Actions, safeWriteIfMissing(actionID, dst, b))
+		}
+
 		return nil
 	})
 	if err != nil {
@@ -112,50 +151,6 @@ func planApply(templateName string, fsys fs.FS, base string, repoDir string, isN
 	}
 
 	return plan, nil
-}
-
-// governanceAction chooses merge or write-if-missing by file extension and target existence.
-func governanceAction(id, dst string, data []byte, relPath string) core.Action {
-	ext := strings.ToLower(filepath.Ext(dst))
-	targetExists := false
-	if _, err := os.Stat(dst); err == nil {
-		targetExists = true
-	}
-
-	if targetExists {
-		switch ext {
-		case ".json":
-			return actions.MergeJSONFileAction{
-				ActionID:   id,
-				Path:       dst,
-				PatchBytes: data,
-				Perm:       0o644,
-				Domain:     "governance",
-			}
-		case ".yaml", ".yml":
-			return actions.MergeYAMLFileAction{
-				ActionID:   id,
-				Path:       dst,
-				PatchBytes: data,
-				Perm:       0o644,
-				Domain:     "governance",
-			}
-		case ".md", ".txt", ".markdown":
-			return actions.AppendBlockAction{
-				ActionID:   id,
-				Path:       dst,
-				BlockName:  actions.BlockNameFromPath(relPath),
-				BlockBytes: data,
-				Perm:       0o644,
-				Domain:     "governance",
-			}
-		}
-	}
-	return writeIfMissingAction{
-		id:   id,
-		dst:  dst,
-		data: data,
-	}
 }
 
 func safeWriteIfMissing(id, dst string, data []byte) core.Action {
@@ -220,4 +215,112 @@ func sanitizeID(s string) string {
 		}
 	}
 	return string(out)
+}
+
+func blockName(templateName, rel string) string {
+	// Stable, readable, filesystem-friendly.
+	rel = strings.ReplaceAll(rel, "\\", "/")
+	return sanitizeID(templateName + ":" + rel)
+}
+
+func markerStyleFor(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".md", ".markdown", ".html", ".htm":
+		return "html"
+	default:
+		return "hash"
+	}
+}
+
+func policyFor(rel string, overrides policyMap) string {
+	rel = filepath.ToSlash(rel)
+	if overrides != nil {
+		if v := strings.TrimSpace(overrides[rel]); v != "" {
+			return normalizePolicy(v)
+		}
+		ext := strings.ToLower(filepath.Ext(rel))
+		if ext != "" {
+			if v := strings.TrimSpace(overrides["*"+ext]); v != "" {
+				return normalizePolicy(v)
+			}
+		}
+		if v := strings.TrimSpace(overrides["default"]); v != "" {
+			return normalizePolicy(v)
+		}
+	}
+	return normalizePolicy(defaultPolicy(rel))
+}
+
+func defaultPolicy(rel string) string {
+	ext := strings.ToLower(filepath.Ext(rel))
+	switch ext {
+	case ".json":
+		return "json-merge"
+	case ".yml", ".yaml":
+		return "yaml-merge"
+	case ".md", ".markdown":
+		return "append-block"
+	default:
+		return "write-if-missing"
+	}
+}
+
+func normalizePolicy(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch v {
+	case "write", "write_if_missing", "write-if-missing":
+		return "write-if-missing"
+	case "json", "json-merge", "merge-json", "merge_json":
+		return "json-merge"
+	case "yaml", "yaml-merge", "merge-yaml", "merge_yaml":
+		return "yaml-merge"
+	case "append", "append-block", "append_block", "block":
+		return "append-block"
+	default:
+		return v
+	}
+}
+
+func loadMergePolicies(repoDir string) policyMap {
+	manifest := filepath.Join(repoDir, ".devkit", "devkit.json")
+	b, err := os.ReadFile(manifest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return nil
+	}
+
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return nil
+	}
+
+	govRaw, _ := raw["governance"].(map[string]any)
+	if govRaw == nil {
+		return nil
+	}
+
+	// accept mergePolicies or merge_policies
+	mp := policyMap{}
+	if mm, ok := govRaw["mergePolicies"].(map[string]any); ok {
+		for k, v := range mm {
+			if s, ok := v.(string); ok {
+				mp[k] = s
+			}
+		}
+	}
+	if mm, ok := govRaw["merge_policies"].(map[string]any); ok {
+		for k, v := range mm {
+			if s, ok := v.(string); ok {
+				mp[k] = s
+			}
+		}
+	}
+
+	if len(mp) == 0 {
+		return nil
+	}
+	return mp
 }

@@ -8,7 +8,7 @@ import (
 var (
 	// These can be injected at build time:
 	//   go build -ldflags "-X github.com/moarbetsy/devkit/internal/cli.Version=1.2.3 -X github.com/moarbetsy/devkit/internal/cli.Commit=abc"
-	Version = "0.1.0-dev"
+	Version = "1.0.0"
 	Commit  = "dirty"
 )
 

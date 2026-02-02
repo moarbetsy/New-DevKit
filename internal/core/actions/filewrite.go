@@ -4,10 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/moarbetsy/devkit/internal/core"
 )
@@ -64,33 +62,24 @@ func (a WriteFileAction) Apply() (core.ActionRecord, error) {
 
 	afterHash, _ := core.FileSHA256(a.Path)
 
-	permStr := "0644"
-	if a.Perm != 0 {
-		permStr = fmt.Sprintf("%o", a.Perm&0o777)
-	}
 	return core.ActionRecord{
+		Domain:     a.Domain,
 		ActionID:   a.ActionID,
 		Kind:       a.Kind(),
 		Target:     a.Path,
 		BeforeHash: beforeHash,
 		AfterHash:  afterHash,
 		BackupPath: backupPath,
-		Meta:       map[string]string{"perm": permStr},
 	}, nil
 }
 
 func (a WriteFileAction) Rollback(rec core.ActionRecord) error {
-	perm := a.Perm
-	if rec.Meta != nil && rec.Meta["perm"] != "" {
-		if p, err := strconv.ParseUint(rec.Meta["perm"], 8, 32); err == nil {
-			perm = os.FileMode(p)
-		}
-	}
 	if rec.BackupPath == "" {
+		// best-effort: remove created file
 		_ = os.Remove(rec.Target)
 		return nil
 	}
-	return core.CopyFile(rec.BackupPath, rec.Target, perm)
+	return core.CopyFile(rec.BackupPath, rec.Target, a.Perm)
 }
 
 func backupFor(domain, target string) string {
