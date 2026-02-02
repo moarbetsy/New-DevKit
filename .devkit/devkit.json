@@ -1,0 +1,10 @@
+{
+  "governance": {
+    "template": "governance-lite"
+  },
+  "rules": {
+    "outputDir": ".cursor/rules",
+    "sourceDir": "rules-src"
+  },
+  "version": "0.1"
+}

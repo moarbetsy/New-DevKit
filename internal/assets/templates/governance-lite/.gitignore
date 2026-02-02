@@ -1,0 +1,14 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Build / cache
+dist/
+build/
+.node_modules/
+node_modules/
+__pycache__/
+*.pyc
+
+# DevKit
+.devkit/

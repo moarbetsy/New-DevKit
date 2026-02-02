@@ -1,0 +1,14 @@
+# justfile — single command surface
+# Install just: https://github.com/casey/just
+
+default:
+	@just --list
+
+fmt:
+	@echo "Add formatter wiring here (e.g., prettier/ruff/gofmt)"
+
+test:
+	@echo "Add test wiring here"
+
+verify:
+	@echo "Add verification wiring here (CI parity goal)"

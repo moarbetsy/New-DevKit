@@ -1,0 +1,14 @@
+# Binary
+devkit
+devkit.exe
+
+# Go
+/vendor/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
